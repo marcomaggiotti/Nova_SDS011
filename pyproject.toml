@@ -1,0 +1,25 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "nova-sds011"
+version = "0.1.0"
+description = "Driver for the Nova Fitness SDS011 PM2.5/PM10 dust sensor"
+readme = "README.md"
+requires-python = ">=3.10"
+license = "MIT"
+license-files = ["LICENSE"]
+dependencies = ["pyserial>=3.5,<4"]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/nova_sds011"]
+
+[tool.hatch.build.targets.sdist]
+include = ["src", "harness", "README.md", "ANALYSIS.md"]
+
+[tool.ruff]
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP"]
