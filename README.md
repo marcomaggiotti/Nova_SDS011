@@ -89,6 +89,11 @@ outdoor = SDS011(port, device_id=b"\xb2\x71")
 
 Do not use drivers that share a port from different threads at once; one driver is thread-safe.
 
+## Hardware
+
+[docs/HARDWARE.md](https://github.com/marcomaggiotti/Nova_SDS011/blob/main/docs/HARDWARE.md) has the
+pinout, wiring to a Raspberry Pi, specifications, PWM output and mounting advice.
+
 ## Test harness
 
 `harness/` is separate from the library and uses only its public API (POSIX only: it needs a pty).

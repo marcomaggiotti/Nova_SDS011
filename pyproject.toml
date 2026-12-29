@@ -27,7 +27,7 @@ Repository = "https://github.com/marcomaggiotti/Nova_SDS011"
 packages = ["src/nova_sds011"]
 
 [tool.hatch.build.targets.sdist]
-include = ["src", "harness", "README.md", "ANALYSIS.md"]
+include = ["src", "harness", "docs", "README.md", "ANALYSIS.md"]
 
 [tool.ruff]
 line-length = 100
