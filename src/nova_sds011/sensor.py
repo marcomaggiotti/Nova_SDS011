@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import threading
 import time
-from collections.abc import Callable
+from collections import deque
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from types import TracebackType
 from typing import NamedTuple, Protocol
@@ -99,6 +100,9 @@ class SDS011:
         self.retries = retries
         self._decoder = FrameDecoder()
         self._lock = threading.Lock()
+        # While readings() is in use: what arrived during another call, up to an hour of it.
+        self._kept: deque[Frame] = deque(maxlen=3600)
+        self._keeping = False
         self._owns_port = isinstance(port, str)
         self._port: SerialPort
         if isinstance(port, str):
@@ -150,6 +154,38 @@ class SDS011:
         with self._lock:
             self._discard_input()
             return _measurement(self._wait(lambda f: f.kind == REPORT, timeout, "measurement"))
+
+    def readings(self, timeout: float | None = None) -> Iterator[Measurement | None]:
+        """Yield every measurement a sensor in active mode sends, in order, for ever.
+
+        Unlike :meth:`read`, nothing is discarded: measurements that arrive while your code is
+        busy, or while another method talks to the sensor, come next.  Yields None whenever
+        ``timeout`` seconds pass without one, so that a loop can notice silence or stop.
+        """
+        timeout = self.timeout if timeout is None else timeout
+        self._keeping = True
+        try:
+            deadline = time.monotonic() + timeout
+            while True:
+                with self._lock:
+                    if not self._kept:
+                        self._keep_reports(self._receive())
+                    frame = self._kept.popleft() if self._kept else None
+                if frame is not None:
+                    yield _measurement(frame)
+                elif time.monotonic() < deadline:
+                    continue
+                else:
+                    yield None
+                deadline = time.monotonic() + timeout
+        finally:
+            self._keeping = False
+            self._kept.clear()
+
+    @property
+    def damaged(self) -> int:
+        """Frames received with a wrong checksum or tail since this object was created."""
+        return self._decoder.damaged
 
     def measure(self, warmup: float = 30.0) -> Measurement:
         """Wake the sensor, wait ``warmup`` seconds, query it, and put it back to sleep.
@@ -278,8 +314,19 @@ class SDS011:
                     retries -= 1
 
     def _discard_input(self) -> None:
-        self._port.reset_input_buffer()
-        self._decoder.reset()
+        if self._keeping:
+            while self._port.in_waiting:
+                self._keep_reports(self._receive())
+        else:
+            self._port.reset_input_buffer()
+            self._decoder.reset()
+
+    def _receive(self) -> list[Frame]:
+        """Return the frames completed by what has arrived, waiting briefly for something."""
+        return self._decoder.feed(self._port.read(self._port.in_waiting or 1))
+
+    def _keep_reports(self, frames: list[Frame]) -> None:
+        self._kept.extend(frame for frame in frames if frame.kind == REPORT)
 
     def _wait(self, accept: Callable[[Frame], bool], timeout: float, what: str) -> Frame:
         deadline = time.monotonic() + timeout
@@ -287,9 +334,14 @@ class SDS011:
         while time.monotonic() < deadline:
             data = self._port.read(self._port.in_waiting or 1)
             received = (received + data)[-40:]
-            for frame in self._decoder.feed(data):
+            frames = self._decoder.feed(data)
+            for position, frame in enumerate(frames):
                 if accept(frame):
+                    if self._keeping:
+                        self._keep_reports(frames[position + 1 :])
                     return frame
+                if self._keeping:
+                    self._keep_reports([frame])
         seen = f"last bytes received: {received.hex(' ')}" if received else "nothing received"
         raise SensorTimeout(f"no {what} within {timeout:g} s ({seen})")
 

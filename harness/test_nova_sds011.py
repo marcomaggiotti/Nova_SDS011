@@ -299,6 +299,56 @@ class ActiveMode(HarnessCase):
         sensor.set_reporting_mode(ReportingMode.QUERY)
         self.assertEqual(sensor.get_reporting_mode(), ReportingMode.QUERY)
 
+    def test_readings_loses_nothing(self) -> None:
+        """Neither while the program is busy, nor while commands are sent and lost."""
+        sim = self.start(Device(measure=counter(100)), interval=0.02)
+        sensor = self.open(sim, timeout=0.1)
+        stream = sensor.readings()
+        got = [next(stream)]
+        for _ in range(5):
+            time.sleep(0.1)
+            sim.faults.append(drop)
+            sensor.set_working_period(0)
+            sensor.get_firmware_version()
+            got += [next(stream) for _ in range(4)]
+        got += [next(stream) for _ in range(40)]
+        values = [round(m.pm25 * 10) if m else None for m in got]
+        self.assertEqual(values, list(range(100, 100 + len(values))))
+
+    def test_readings_reports_silence_and_recovers(self) -> None:
+        sim = self.start(Device(), interval=0.02)
+        sensor = self.open(sim, timeout=0.1)
+        stream = sensor.readings()
+        self.assertEqual(next(stream), SPEC_READING)
+        sensor.sleep()
+        self.assertIn(None, [next(stream) for _ in range(5)])
+        started = time.monotonic()
+        self.assertIsNone(next(stream))
+        self.assertGreater(time.monotonic() - started, 0.09)
+        sensor.wake()
+        self.assertEqual(next(stream), SPEC_READING)
+
+    def test_nothing_is_kept_after_readings_ends(self) -> None:
+        sim = self.start(Device(measure=counter(100)), interval=0.02)
+        sensor = self.open(sim)
+        stream = sensor.readings()
+        first = next(stream)
+        assert first is not None
+        stream.close()  # type: ignore[attr-defined]
+        time.sleep(0.3)
+        self.assertGreater(next(sensor.readings()).pm25, first.pm25)  # type: ignore[union-attr]
+        time.sleep(0.3)
+        self.assertGreater(sensor.read().pm25, first.pm25 + 2)
+
+    def test_damaged_frames_are_counted(self) -> None:
+        sim = self.start(Device(query_mode=True))
+        sensor = self.open(sim)
+        sensor.query()
+        self.assertEqual(sensor.damaged, 0)
+        sim.faults.append(corrupt)
+        sensor.query()
+        self.assertEqual(sensor.damaged, 1)
+
     def test_read_waits_for_a_working_period(self) -> None:
         device = Device()
         sensor = self.open(self.start(device, interval=0.02, minute=0.4))

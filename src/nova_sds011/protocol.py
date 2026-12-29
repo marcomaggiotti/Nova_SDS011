@@ -56,6 +56,8 @@ class FrameDecoder:
 
     def __init__(self) -> None:
         self._buffer = bytearray()
+        self.damaged = 0
+        """Frames that began correctly but had a wrong checksum or tail."""
 
     def reset(self) -> None:
         self._buffer.clear()
@@ -70,6 +72,8 @@ class FrameDecoder:
                 frames.append(Frame(candidate[1], candidate[2:6], candidate[6:8]))
                 del self._buffer[:FRAME_LENGTH]
             else:
+                if candidate[0] == HEAD and candidate[1] in (REPORT, REPLY):
+                    self.damaged += 1
                 # 0xAA may also occur inside a payload, so advance one byte, not one frame.
                 del self._buffer[0]
         return frames
